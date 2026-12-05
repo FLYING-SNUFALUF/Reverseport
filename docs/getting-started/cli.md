@@ -40,6 +40,12 @@ Install the command for regular use with `npm install --global reverseport`, or 
 one tool's full schema. Options are the tool's arguments: `--key value`, with a dot for nested ones
 (`--strings.match "*.dll"`).
 
+Add `--help` or `-h` after a local tool command, such as `reverseport scan --help`, to print its usage and options.
+Help works after other arguments and exits before reading inputs or running the tool. Use
+`reverseport port compare --help` or `reverseport diff --help` for the local build comparison.
+Bare `reverseport compare` is the deep-analysis engine's Evidence command.
+`reverseport re_il2cpp --help` prints help for `reverseport port re_il2cpp`.
+
 | Command                                        | Tool              | Options                                                                                                                                                                                   |
 | ---------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `struct <folder> [match]`                      | `re_struct`       | `--files a.sav,b.sav` instead of a folder; `--maxKB N` KiB of each sample to read (default 1024)                                                                                          |

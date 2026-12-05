@@ -151,6 +151,8 @@ else if ((cmd === 'mcp' || cmd === '--mcp') && rest.length === 0) await import(p
 else if (cmd === 'port') await runPort(rest.length ? rest : ['help']);
 else if (cmd === 'engine') await runEngine(rest);
 else if (PORT_COMMANDS.has(cmd) || LOCAL_TOOL.test(cmd)) await runPort(argv);
+// The digit in this canonical name falls outside LOCAL_TOOL. Keep the fallback specific to help.
+else if (cmd === 're_il2cpp' && (rest.includes('--help') || rest.includes('-h'))) await runPort(argv);
 else if (cmd === 'doctor' && !engineBuilt()) {
   const { doctor } = await import(pathToFileURL(path.join(REPO, 'port', 'cli.mjs')).href);
   const report = await doctor();

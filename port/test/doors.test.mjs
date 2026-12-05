@@ -1,16 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { tempDir } from './helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = path.join(ROOT, '..', 'bin', 'reverseport.mjs');
 const FIX = path.join(ROOT, 'test', 'fixtures', 'godot-mini');
 const home = await tempDir();
 process.env.REVERSEPORT_HOME = home;
 process.env.REVERSEPORT_ENGINE = 'off';
 const env = { ...process.env, REVERSEPORT_HOME: home, REVERSEPORT_ENGINE: 'off' };
+const execFileAsync = promisify(execFile);
+
+async function commandHelp(args, entryPoint = CLI) {
+  // execFile leaves its stdin pipe open. A command waiting for input will time out.
+  const { stdout, stderr } = await execFileAsync(process.execPath, [entryPoint, ...args], { env, timeout: 5000 });
+  assert.equal(stderr, '');
+  return stdout;
+}
 
 function mcpSession(messages) {
   return new Promise((resolve, reject) => {
@@ -94,6 +105,107 @@ test('CLI: aliases, positional arguments and JSON output', () => {
   assert.equal(err.status, 2, 'usage errors exit 2');
   assert.equal(JSON.parse(err.stderr).error.category, 'invalid_input');
   assert.match(err.stderr, /Missing file/);
+});
+
+test('CLI: command help prints usage and schema options', async () => {
+  const scan = await commandHelp(['scan', '--help']);
+  assert.match(scan, /^Usage: reverseport scan <path> \[options\]$/m);
+  assert.match(scan, /^Scan a project or game folder$/m);
+  assert.match(scan, /^\s*--path \(string; required\) +Folder to scan\.$/m);
+  assert.match(scan, /^\s*--maxFiles \(integer; optional\) +Stop after this many files/m);
+
+  const archive = await commandHelp(['archive', '-h']);
+  assert.match(archive, /^\s*--action \(string; optional; choices: list, extract\)/m);
+
+  const lookup = await commandHelp(['lookup', '--help']);
+  assert.match(lookup, /^Usage: reverseport lookup \[query\] \[options\]$/m);
+  const sources = lookup.match(/^[ \t]*--sources \(array<string>; optional; item choices: ([^)\r\n]+)\)/m);
+  assert.ok(sources, 'expected item choices on the --sources option line');
+  const { tools } = await import('../src/tools.mjs');
+  const lookupTool = tools.find(tool => tool.name === 're_lookup');
+  const choices = lookupTool.inputSchema.properties.sources.items.enum;
+  assert.deepEqual(sources[1].split(', ').toSorted(), choices.toSorted());
+});
+
+test('CLI: command help prints both shader usage forms', async () => {
+  const { parseArgs } = await import('../cli.mjs');
+  assert.deepEqual(parseArgs('port_shader', ['example.shader', 'godot']), { file: 'example.shader', to: 'godot' });
+  assert.deepEqual(parseArgs('port_shader', ['--content', 'shader text', '--to', 'godot']), { content: 'shader text', to: 'godot' });
+
+  for (const [command, flag] of [['shader', '--help'], ['port_shader', '-h']]) {
+    const help = await commandHelp([command, flag]);
+    assert.deepEqual(help.split('\n').slice(0, 2), [
+      `Usage: reverseport ${command} <file> <to> [options]`,
+      `       reverseport ${command} --content <content> --to <to> [options]`,
+    ]);
+  }
+});
+
+test('CLI: command help respects local aliases and namespaces', async () => {
+  assert.match(await commandHelp(['re_scan', '-h']), /^Usage: reverseport re_scan <path>/);
+  assert.match(await commandHelp(['port', 'compare', '--help']), /^Usage: reverseport port compare <a> <b>/);
+  assert.match(await commandHelp(['diff', '--help']), /^Usage: reverseport diff <a> <b>/);
+  assert.match(await commandHelp(['re_il2cpp', '--help']), /^Usage: reverseport port re_il2cpp <file>/);
+  assert.match(await commandHelp(['port', 're_il2cpp', '-h']), /^Usage: reverseport port re_il2cpp <file>/);
+  assert.match(await commandHelp(['scan', '-h'], path.join(ROOT, 'cli.mjs')), /^Usage: reverseport scan <path>/);
+});
+
+test('CLI: command help uses the current local tool schemas', async () => {
+  const missingRequest = path.join(home, 'missing-request.json');
+  const help = (command, flag) => commandHelp([command, '--request', missingRequest, flag]);
+  const sqlite = await help('sqlite', '--help');
+  assert.match(sqlite, /^Usage: reverseport sqlite <file> \[table\] \[options\]$/m);
+  assert.match(sqlite, /^[ \t]*--where \(object; optional\)/m);
+  const materials = await help('materials', '-h');
+  assert.match(materials, /^Usage: reverseport materials <path> \[out\] \[options\]$/m);
+  assert.match(materials, /^[ \t]*--write \(boolean; optional\)/m);
+  const strings = await help('strings', '--help');
+  assert.match(strings, /^[ \t]*--translations \(string; optional\)/m);
+});
+
+test('CLI: command help matches a standalone flag for bare re_il2cpp', async () => {
+  assert.match(await commandHelp(['re_il2cpp', '-h']), /^Usage: reverseport port re_il2cpp <file>/);
+  const missingRequest = path.join(home, 'missing-request.json');
+  const args = ['re_il2cpp', '--file=--help', '--request', missingRequest];
+  const result = spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 5000 });
+  assert.ifError(result.error);
+  assert.equal(result.stdout, '');
+  assert.equal(result.status, 2);
+  assert.equal(JSON.parse(result.stderr).error.code, 'UNKNOWN_COMMAND');
+});
+
+test('CLI: command help keeps bare compare on the engine route', t => {
+  const dist = path.join(ROOT, '..', 'dist');
+  if (existsSync(path.join(dist, 'cli-runtime', 'cli.js')) && existsSync(path.join(dist, 'mcp', 'main.js'))) {
+    t.skip('This routing check uses an unbuilt engine.');
+    return;
+  }
+
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 5000 });
+  const bare = run('compare', '--help');
+  const explicit = run('engine', 'compare', '--help');
+  assert.ifError(bare.error);
+  assert.ifError(explicit.error);
+  assert.equal(explicit.status, 1);
+  assert.equal(explicit.stdout, '');
+  assert.equal(JSON.parse(explicit.stderr).error.code, 'ENGINE_UNAVAILABLE');
+  assert.equal(bare.status, explicit.status);
+  assert.equal(bare.stdout, explicit.stdout);
+  assert.equal(bare.stderr, explicit.stderr);
+});
+
+test('CLI: command help takes precedence over arguments and request input', async () => {
+  const missingRequest = path.join(home, 'missing-request.json');
+  const usage = /^Usage: reverseport scan <path>/;
+  assert.match(await commandHelp(['scan', path.join(home, 'missing-project'), '--args', '{bad', '--json', '--help']), usage);
+  assert.match(await commandHelp(['scan', '--request', missingRequest, '-h']), usage);
+  assert.match(await commandHelp(['scan', '--request', '-', '--help']), usage);
+
+  // Invalid calls also prevent relay startup if the help check regresses past argument handling.
+  const batch = await commandHelp(['run_batch', '--request', '-', '--calls', '[', '-h']);
+  assert.match(batch, /^Usage: reverseport run_batch \[options\]$/m);
+  assert.match(batch, /^\s*--calls \(array<object>; required\)/m);
+  assert.match(batch, /^\s*--continue-on-error \(boolean; optional\)/m);
 });
 
 test('HTTP: every vendor format, MCP over HTTP, CORS for localhost pages', async () => {

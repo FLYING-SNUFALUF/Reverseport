@@ -94,13 +94,14 @@ const META_TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
 ];
 
-META_TOOLS.push({ name: 'run_batch', title: 'Run several tools in one call',
+export const RUN_BATCH_TOOL = { name: 'run_batch', title: 'Run several tools in one call',
   description: `Runs up to ${BATCH_MAX} tool calls in order (ReversePort's tools and engine tools) and returns their results together, so a plan of small steps costs one round trip. select keeps only the fields you need from each result (dot paths like "primary.id", "entryPoints[0].file" or "items[*].file"), which keeps the answer small. Stops at the first error unless continueOnError is true; the error says which call failed and why.`,
   inputSchema: { type: 'object', properties: {
     calls: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'The calls, in order.', items: { type: 'object', properties: { tool: { type: 'string', description: 'Tool name (any listed tool, or an engine tool).' }, arguments: { type: 'object', description: 'Arguments for that tool.' }, select: { type: 'array', items: { type: 'string' }, description: 'Optional dot paths to keep from its result.' } }, required: ['tool'], additionalProperties: false } },
     continueOnError: { type: 'boolean', description: 'Run the remaining calls after an error (default false).' },
   }, required: ['calls'], additionalProperties: false },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } });
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } };
+META_TOOLS.push(RUN_BATCH_TOOL);
 
 const ENGINE_MISSING = 'The deep-analysis engine is not built in this copy of ReversePort, so decompilation and the other engine tools are not available yet. ReversePort\'s own tools work now — continue with them. To add the engine, ask the user first, then: `npx -y reverseport@latest setup`, or in this checkout `npm ci && npm run build`; the agent client then needs a restart.';
 const ENGINE_MISSING_PLUGIN = 'The deep-analysis engine is not included in the Claude Code plugin, so decompilation and the other engine tools are not available yet. ReversePort\'s own tools work now — continue with them. To add the engine, ask the user to turn on the plugin\'s "Deep-analysis engine" setting (/plugin → reverseport → configure; it downloads the published engine once through npx), or to start Claude Code with REVERSEPORT_ENGINE_FETCH=npx. Do not also run setup.';

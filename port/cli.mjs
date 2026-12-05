@@ -176,6 +176,27 @@ Other
 `;
 }
 
+function commandHelp(command, { name, title, inputSchema }) {
+  const { properties = {}, required = [] } = inputSchema;
+  const spelling = command === 'compare' || command === 're_il2cpp' ? `port ${command}` : command;
+  const isShader = name === 'port_shader';
+  const positional = (POSITIONAL[name] ?? []).map(key => isShader || required.includes(key) ? `<${key}>` : `[${key}]`);
+  const forms = [positional];
+  // A positional target occupies the second slot, so inline shader content uses a named target.
+  if (isShader) forms.push(['--content', '<content>', '--to', '<to>']);
+  const usage = forms.map(form => ['reverseport', spelling, ...form, '[options]'].join(' ')).join('\n       ');
+  const options = Object.entries(properties).map(([key, schema]) => {
+    const flag = name === 'run_batch' && key === 'continueOnError' ? 'continue-on-error' : key;
+    const type = schema.items?.type ? `${schema.type}<${schema.items.type}>` : schema.type;
+    const details = [type, required.includes(key) ? 'required' : 'optional'];
+    if (schema.enum) details.push(`choices: ${schema.enum.join(', ')}`);
+    if (schema.items?.enum) details.push(`item choices: ${schema.items.enum.join(', ')}`);
+    const description = schema.description?.replace(/\s+/g, ' ').trim() ?? '';
+    return `  --${flag} (${details.join('; ')})  ${description}`.trimEnd();
+  });
+  return [`Usage: ${usage}`, title, '', 'Options:', ...options, ''].join('\n');
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const [cmd, ...rest] = argv;
   const compact = argv.includes('--compact');
@@ -234,7 +255,13 @@ export async function main(argv = process.argv.slice(2)) {
   if (cmd === 'mcp') { await import('./mcp.mjs'); return null; }
   if (cmd === 'port') return main(rest.length ? rest : ['help']); // `reverseport port <command>` reaches this file as-is
   const name = ALIASES[cmd] ?? cmd;
-  if (!tools.some(t => t.name === name) && name !== 'run_batch' && name !== 'set_tool_profile') {
+  const tool = tools.find(t => t.name === name);
+  if ((tool || name === 'run_batch') && (rest.includes('--help') || rest.includes('-h'))) {
+    const descriptor = tool ?? (await import('./src/relay.mjs')).RUN_BATCH_TOOL;
+    process.stdout.write(commandHelp(cmd, descriptor));
+    return 0;
+  }
+  if (!tool && name !== 'run_batch' && name !== 'set_tool_profile') {
     const { knownEngineToolNames } = await import('./src/relay.mjs');
     if (knownEngineToolNames().has(name) || name === 'engine_call' || name === 'engine_tools') return printError(new RPError('ENGINE_UNAVAILABLE', `${name} is a deep-analysis engine tool. On the command line it runs through the engine commands (\`reverseport engine --help\`), and over MCP or \`reverseport serve\` as a tool; this file only runs ReversePort's own tools.`));
   }
@@ -242,7 +269,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (name === 'run_batch') {
     try { return await runBatch(await readRequest(rest), rest, print); } catch (e) { return printError(e); }
   }
-  if (!tools.some(t => t.name === name)) {
+  if (!tool) {
     const near = closest(cmd, [...Object.keys(ALIASES), ...tools.map(t => t.name), 'run_batch'], 2);
     return printError(new RPError('UNKNOWN_TOOL', `Unknown command "${cmd}".${near ? ` Did you mean "${near}"?` : ''} Run: reverseport help`));
   }
